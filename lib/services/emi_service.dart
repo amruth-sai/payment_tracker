@@ -7,7 +7,14 @@ import '../models/transaction.dart';
 class EMIService {
   /// Detect EMI-like recurring payments.
   /// Looks for same merchant + similar amount recurring monthly.
-  static List<DetectedEMI> detectEMIs(List<Transaction> transactions) {
+  ///
+  /// [asOf] is the date "active" is measured from (default: now). A salary
+  /// closeout passes its cycle end, so a past cycle shows the payments that
+  /// were active then.
+  static List<DetectedEMI> detectEMIs(
+    List<Transaction> transactions, {
+    DateTime? asOf,
+  }) {
     final debits = transactions.where((t) => t.isExpense).toList();
     if (debits.length < 3) return [];
 
@@ -63,7 +70,7 @@ class EMIService {
           dayOfMonth: avgDay,
           occurrences: txs.map((t) => t.date).toList(),
           totalDetected: txs.length,
-          isActive: _isRecentlyActive(txs),
+          isActive: _isRecentlyActive(txs, asOf ?? DateTime.now()),
         ),
       );
     }
@@ -73,13 +80,13 @@ class EMIService {
     return emis;
   }
 
-  /// Check if the last occurrence is within 45 days.
-  static bool _isRecentlyActive(List<Transaction> txs) {
+  /// Check if the last occurrence is within 45 days of [asOf].
+  static bool _isRecentlyActive(List<Transaction> txs, DateTime asOf) {
     if (txs.isEmpty) return false;
     final lastDate = txs
         .map((t) => t.date)
         .reduce((a, b) => a.isAfter(b) ? a : b);
-    return DateTime.now().difference(lastDate).inDays <= 45;
+    return asOf.difference(lastDate).inDays <= 45;
   }
 
   /// Calculate total monthly EMI burden.

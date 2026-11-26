@@ -97,6 +97,7 @@ class SalaryCloseoutService {
     final recurringPayments =
         EMIService.detectEMIs(
           allTransactions.where(_isRelevant).toList(),
+          asOf: periodEnd,
         ).where((payment) {
           return payment.isActive &&
               payment.occurrences.any(
