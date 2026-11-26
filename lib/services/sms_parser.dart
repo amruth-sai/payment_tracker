@@ -352,7 +352,7 @@ class SmsParser {
       final prefix = body.substring(0, match.start).toLowerCase();
       // Balance and available-limit values never represent this payment.
       if (RegExp(
-        r'(?:bal(?:ance)?|available limit|credit limit|outstanding)\s*[:.\-]?\s*(?:is\s*)?$',
+        r'(?:bal(?:ance)?|(?:avl|avail|available)\.?\s*(?:limit|lmt)|credit\s+(?:limit|lmt)|outstanding)\s*[:.\-]?\s*(?:is\s*)?$',
       ).hasMatch(prefix)) {
         continue;
       }

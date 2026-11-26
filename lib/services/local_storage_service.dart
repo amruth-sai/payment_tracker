@@ -16,6 +16,7 @@ import 'database_schema.dart';
 import 'sms_parser.dart';
 import 'sms_fingerprint.dart';
 import '../constants/transfer_constants.dart';
+import '../constants/parser_constants.dart';
 
 class LocalStorageService {
   static Database? _db;
@@ -1215,6 +1216,175 @@ class LocalStorageService {
       limit: 1,
     );
     return result.isNotEmpty;
+  }
+
+  // ==================== PARSER RULE UPDATES ====================
+
+  /// Number of saved scan outcomes produced by older SMS rules.
+  static Future<int> countOutdatedScanRecords() async {
+    final db = await database;
+    return Sqflite.firstIntValue(
+          await db.rawQuery(
+            'SELECT COUNT(*) FROM sms_processing WHERE parser_version < ?',
+            [kSmsParserVersion],
+          ),
+        ) ??
+        0;
+  }
+
+  static Future<List<SmsProcessingRecord>> getOutdatedScanRecords() async {
+    final db = await database;
+    final rows = await db.query(
+      'sms_processing',
+      where: 'parser_version < ?',
+      whereArgs: [kSmsParserVersion],
+    );
+    return rows.map(SmsProcessingRecord.fromMap).toList();
+  }
+
+  static Future<Map<String, Transaction>> getTransactionsByIds(
+    Iterable<String> ids,
+  ) async {
+    final db = await database;
+    final all = ids.toList();
+    final result = <String, Transaction>{};
+    for (var i = 0; i < all.length; i += 500) {
+      final chunk = all.sublist(i, i + 500 > all.length ? all.length : i + 500);
+      final rows = await db.query(
+        'transactions',
+        where: 'id IN (${List.filled(chunk.length, '?').join(',')})',
+        whereArgs: chunk,
+      );
+      for (final row in rows) {
+        final tx = _rowToTransaction(row);
+        result[tx.id] = tx;
+      }
+    }
+    return result;
+  }
+
+  /// Marks outcomes as reviewed under the current rules without changing them.
+  static Future<void> markScanRecordsCurrent(Iterable<String> smsIds) async {
+    final ids = smsIds.toList();
+    if (ids.isEmpty) return;
+    final db = await database;
+    await db.transaction((txn) async {
+      final batch = txn.batch();
+      for (final id in ids) {
+        batch.update(
+          'sms_processing',
+          {
+            'parser_version': kSmsParserVersion,
+            'updated_at': DateTime.now().millisecondsSinceEpoch,
+          },
+          where: 'sms_id = ?',
+          whereArgs: [id],
+        );
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  /// Adds a transaction found by the current rules for an older outcome.
+  /// A pending review item for the same SMS is replaced by the transaction.
+  static Future<void> acceptParserTransaction(
+    Transaction transaction,
+    SmsProcessingRecord record,
+  ) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.insert(
+        'transactions',
+        _transactionValues(transaction),
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+      await txn.delete(
+        'transaction_reviews',
+        where: 'id = ?',
+        whereArgs: [record.smsId],
+      );
+      await txn.insert(
+        'sms_processing',
+        record.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await txn.update(
+        'processed_sms',
+        {'is_transaction': 1},
+        where: 'sms_id = ?',
+        whereArgs: [record.smsId],
+      );
+    });
+  }
+
+  /// Sends an older skipped message to the review inbox under the current rules.
+  static Future<void> acceptParserReview(
+    TransactionReview review,
+    SmsProcessingRecord record,
+  ) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.insert(
+        'transaction_reviews',
+        review.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+      await txn.insert(
+        'sms_processing',
+        record.toMap(),
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    });
+  }
+
+  /// Applies the amount and direction read by the current rules to a saved
+  /// transaction, keeping its category, notes, tags and other edits.
+  static Future<void> applyParserTransactionDetails(
+    String transactionId,
+    double amount,
+    TransactionType type,
+  ) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.update(
+        'transactions',
+        {'amount': Money.toPaise(amount), 'type': type.name},
+        where: 'id = ?',
+        whereArgs: [transactionId],
+      );
+      await txn.update(
+        'sms_processing',
+        {
+          'parser_version': kSmsParserVersion,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'sms_id = ?',
+        whereArgs: [transactionId],
+      );
+    });
+  }
+
+  /// Ignores a saved transaction the current rules no longer read as a payment.
+  /// It stays restorable from Ignored Transactions.
+  static Future<void> ignoreParserTransaction(String transactionId) async {
+    final db = await database;
+    await db.transaction((txn) async {
+      await txn.update(
+        'transactions',
+        {'is_ignored': 1},
+        where: 'id = ?',
+        whereArgs: [transactionId],
+      );
+      await txn.update(
+        'sms_processing',
+        {
+          'parser_version': kSmsParserVersion,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
+        where: 'sms_id = ?',
+        whereArgs: [transactionId],
+      );
+    });
   }
 
   /// Get all processed SMS IDs (for filtering)

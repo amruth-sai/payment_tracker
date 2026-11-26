@@ -14,6 +14,8 @@ import 'settings_screen.dart';
 import 'alerts_screen.dart';
 import 'transaction_review_screen.dart';
 import '../services/local_storage_service.dart';
+import '../services/parser_recheck_service.dart';
+import 'parser_changes_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -70,7 +72,50 @@ class _HomeScreenState extends State<HomeScreen> {
           },
         );
       }
+      if (mounted && sms.hasPermission) await _offerRuleUpdateRecheck();
     });
+  }
+
+  /// After an SMS-rule update, offers to compare saved outcomes with the new
+  /// rules. Asked on every app open until each change has been decided.
+  Future<void> _offerRuleUpdateRecheck() async {
+    bool outdated;
+    try {
+      outdated = await ParserRecheckService.hasOutdatedOutcomes();
+    } catch (_) {
+      return;
+    }
+    if (!outdated || !mounted) return;
+    final run = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: const Icon(Icons.rule),
+        title: const Text('Message rules updated'),
+        content: const Text(
+          'The rules that read payment SMS have changed. Re-run them on your '
+          'saved messages to see what would be different? Nothing changes '
+          'until you choose for each message.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Re-run rules'),
+          ),
+        ],
+      ),
+    );
+    if (run != true || !mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ParserChangesScreen()),
+    );
+    if (!mounted) return;
+    await context.read<SmsService>().reloadFromCache();
+    if (mounted) await _loadHomeCounts();
   }
 
   @override

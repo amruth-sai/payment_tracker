@@ -1,3 +1,5 @@
+import '../constants/parser_constants.dart';
+
 /// The outcome of scanning one Android SMS. This is separate from a user's
 /// decision to ignore a transaction or a review item.
 enum SmsProcessingOutcome { transaction, needsReview, skipped }
@@ -31,7 +33,7 @@ class SmsProcessingRecord {
     'reason': reason,
     'folder': folder,
     'raw_message': rawMessage,
-    'parser_version': 1,
+    'parser_version': kSmsParserVersion,
     'updated_at': DateTime.now().millisecondsSinceEpoch,
   };
 
