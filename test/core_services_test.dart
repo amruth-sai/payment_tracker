@@ -625,6 +625,35 @@ void main() {
       expect(transaction['tag'], 'reimbursable');
       expect(transaction.containsKey('raw_message'), isFalse);
     });
+
+    test('gives each transaction the same ID in every export', () {
+      final date = DateTime(2026, 8, 30);
+      Transaction payment(String id) => _transaction(
+        id: id,
+        amount: 900,
+        type: TransactionType.debit,
+        sender: 'HDFC Bank',
+        accountLast4: '1111',
+        date: date,
+        rawMessage: 'private message',
+      );
+      List<Object?> ids(List<Transaction> transactions) {
+        final export = TransactionExportService.buildExport(transactions);
+        expect(export['version'], 2);
+        return [
+          for (final tx in export['transactions'] as List<dynamic>)
+            (tx as Map<String, dynamic>)['id'],
+        ];
+      }
+
+      // Two payments that look identical are still told apart.
+      expect(ids([payment('sms_a'), payment('sms_b')]), ['sms_a', 'sms_b']);
+      // Editing a payment does not make it look like a new one.
+      final edited = payment(
+        'sms_a',
+      ).copyWith(amount: 950, merchant: 'SHOP', note: 'fixed', tag: 'trip');
+      expect(ids([edited]), ['sms_a']);
+    });
   });
 
   group('TransactionWindowService', () {

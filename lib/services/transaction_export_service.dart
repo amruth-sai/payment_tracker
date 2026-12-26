@@ -50,6 +50,9 @@ class TransactionExportService {
     return export['transaction_count'] as int;
   }
 
+  /// Version 2 adds a stable `id` to each transaction.
+  static const formatVersion = 2;
+
   static Map<String, dynamic> buildExport(
     List<Transaction> transactions, {
     List<AppCategory> categories = const [],
@@ -63,7 +66,7 @@ class TransactionExportService {
 
     return {
       'format': 'payment_tracker_transaction_export',
-      'version': 1,
+      'version': formatVersion,
       'currency': 'INR',
       'categories': [
         for (final category in categories)
@@ -84,6 +87,9 @@ class TransactionExportService {
 
   static Map<String, dynamic> _transactionToExport(Transaction tx) {
     return {
+      // Stays the same across exports, edits and restores, so an importer can
+      // recognize a payment it already has.
+      'id': tx.id,
       'date': tx.date.toIso8601String(),
       'amount': tx.amount,
       'amount_paise': Money.toPaise(tx.amount),

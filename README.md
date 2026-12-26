@@ -96,7 +96,9 @@ default development values. Set a unique application ID and provide your own
 signing configuration before distributing a release APK.
 
 The export option uses Android's share sheet. It excludes ignored transactions,
-raw SMS messages, balances, and payment reference IDs.
+raw SMS messages, balances, and payment reference IDs. Since export version 2,
+each transaction has a stable `id`, so importing overlapping exports does not
+need to create duplicates.
 
 
 ## Remaining release work
