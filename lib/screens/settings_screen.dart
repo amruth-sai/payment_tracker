@@ -690,7 +690,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (!mounted || error is PlatformException && error.code == 'cancelled') {
       return;
     }
-    final message = error is FormatException ? error.message : fallback;
+    final message = switch (error) {
+      FormatException(:final message) => message,
+      // The Android side explains what went wrong and never includes data.
+      PlatformException(:final message?) => message,
+      _ => fallback,
+    };
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));

@@ -121,7 +121,7 @@ Application version: `1.0.0+1`. Database, parser and backup format versions star
 
 Foreign keys are enabled whenever the database is opened. Category/account edits update records in place, preserving references. A backup snapshot reads all tables inside one database transaction. Restore requires the complete current table/column shape and schema version and runs atomically; invalid references roll back the restore. Merge keeps records with an existing primary key; a conflicting unique category name or category budget aborts the merge rather than silently combining records.
 
-User-initiated backups are encrypted with AES-256-GCM and password-derived keys in Android, with encryption/decryption and file I/O on a worker thread. Snapshot payloads are limited to 16 MB and encrypted input files to 32 MB. Passwords are not persisted. Android cloud backup/device-transfer extraction of app files is excluded. Only this first-release backup envelope is accepted.
+User-initiated backups are encrypted with AES-256-GCM and password-derived keys in Android, with encryption/decryption and file I/O on a worker thread. Snapshots are compressed with gzip before encryption (envelope version 2); uncompressed version 1 files can still be restored. Snapshots are limited to 64 MB and encrypted files to 32 MB. Passwords are not persisted. Android cloud backup/device-transfer extraction of app files is excluded. Only this first-release backup envelope is accepted.
 
 ## Outcomes and examples
 

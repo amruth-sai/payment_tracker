@@ -10,6 +10,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.IOException
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -24,8 +26,11 @@ class MainActivity : FlutterActivity() {
         private const val CREATE_BACKUP_REQUEST = 4101
         private const val OPEN_BACKUP_REQUEST = 4102
         private const val BACKUP_FORMAT = "payment_tracker_release_encrypted_backup"
-        private const val BACKUP_VERSION = 1
+        // Version 2 compresses the snapshot before encrypting it. Version 1 files,
+        // which are not compressed, can still be restored.
+        private const val BACKUP_VERSION = 2
         private const val MAX_BACKUP_BYTES = 32 * 1024 * 1024
+        private const val MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024
         private const val PBKDF2_ITERATIONS = 310_000
     }
 
@@ -33,6 +38,8 @@ class MainActivity : FlutterActivity() {
         val result: MethodChannel.Result,
         val content: String,
     )
+
+    private class BackupTooLargeException : Exception()
 
     private val backupWorker = Executors.newSingleThreadExecutor()
     private var busy = false
@@ -66,8 +73,11 @@ class MainActivity : FlutterActivity() {
         }
         backupWorker.execute {
             try {
-                require(payload.toByteArray(Charsets.UTF_8).size <= MAX_BACKUP_BYTES / 2)
-                val encrypted = encrypt(payload, password)
+                val snapshot = payload.toByteArray(Charsets.UTF_8)
+                if (snapshot.size > MAX_SNAPSHOT_BYTES) throw BackupTooLargeException()
+                val encrypted = encrypt(snapshot, password)
+                // Never save a file that restore would refuse to read.
+                if (encrypted.length > MAX_BACKUP_BYTES) throw BackupTooLargeException()
                 runOnUiThread {
                     try {
                         check(!isFinishing && !isDestroyed)
@@ -82,8 +92,10 @@ class MainActivity : FlutterActivity() {
                         fail(result, "picker_failed", "Could not open the document picker.")
                     }
                 }
+            } catch (_: BackupTooLargeException) {
+                runOnUiThread { fail(result, "too_large", "There is too much data for one backup file. Nothing was saved.") }
             } catch (_: Exception) {
-                runOnUiThread { fail(result, "encryption_failed", "Could not encrypt the backup (maximum snapshot size: 16 MB).") }
+                runOnUiThread { fail(result, "encryption_failed", "Could not encrypt the backup. Nothing was saved.") }
             }
         }
     }
@@ -202,18 +214,19 @@ class MainActivity : FlutterActivity() {
         super.onDestroy()
     }
 
-    private fun encrypt(payload: String, password: String): String {
+    private fun encrypt(snapshot: ByteArray, password: String): String {
         val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, passwordKey(password, salt), GCMParameterSpec(128, nonce))
-        val ciphertext = cipher.doFinal(payload.toByteArray(Charsets.UTF_8))
+        val ciphertext = cipher.doFinal(compress(snapshot))
         return JSONObject()
             .put("format", BACKUP_FORMAT)
             .put("format_version", BACKUP_VERSION)
             .put("kdf", "PBKDF2WithHmacSHA1")
             .put("iterations", PBKDF2_ITERATIONS)
             .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+            .put("compression", "gzip")
             .put("cipher", "AES-256-GCM")
             .put("nonce", Base64.encodeToString(nonce, Base64.NO_WRAP))
             .put("ciphertext", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
@@ -222,8 +235,10 @@ class MainActivity : FlutterActivity() {
 
     private fun decrypt(encryptedContent: String, password: String): String {
         val envelope = JSONObject(encryptedContent)
+        val version = envelope.optInt("format_version")
         if (envelope.optString("format") != BACKUP_FORMAT ||
-            envelope.optInt("format_version") != BACKUP_VERSION ||
+            version !in 1..BACKUP_VERSION ||
+            (version == 2 && envelope.optString("compression") != "gzip") ||
             envelope.optString("kdf") != "PBKDF2WithHmacSHA1" ||
             envelope.optInt("iterations") != PBKDF2_ITERATIONS ||
             envelope.optString("cipher") != "AES-256-GCM") {
@@ -236,8 +251,28 @@ class MainActivity : FlutterActivity() {
         require(salt.size == 16 && nonce.size == 12 && ciphertext.size >= 16)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, passwordKey(password, salt), GCMParameterSpec(128, nonce))
-        return cipher.doFinal(ciphertext).toString(Charsets.UTF_8)
+        val plaintext = cipher.doFinal(ciphertext)
+        return (if (version == 1) plaintext else decompress(plaintext)).toString(Charsets.UTF_8)
     }
+
+    private fun compress(data: ByteArray): ByteArray {
+        val output = ByteArrayOutputStream()
+        GZIPOutputStream(output).use { it.write(data) }
+        return output.toByteArray()
+    }
+
+    private fun decompress(data: ByteArray): ByteArray =
+        GZIPInputStream(data.inputStream()).use { stream ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            while (true) {
+                val count = stream.read(buffer)
+                if (count < 0) break
+                require(output.size() + count <= MAX_SNAPSHOT_BYTES)
+                output.write(buffer, 0, count)
+            }
+            output.toByteArray()
+        }
 
     private fun passwordKey(password: String, salt: ByteArray): SecretKeySpec {
         val keySpec = PBEKeySpec(password.toCharArray(), salt, PBKDF2_ITERATIONS, 256)
