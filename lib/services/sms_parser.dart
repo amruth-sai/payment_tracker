@@ -80,10 +80,11 @@ class SmsParser {
   }
 
   static String skipReason(String body, String sender) {
-    if (isNonTransaction(body)) return 'not_completed';
+    final text = _completedText(body);
+    if (text == null) return 'not_completed';
     if (!isLikelyPaymentMessage(sender, body)) return 'sender_not_recognized';
     if (!hasAmountIndicator(body)) return 'no_amount_indicator';
-    if (_extractAmount(body) == null) return 'amount_not_found';
+    if (_extractAmount(text) == null) return 'amount_not_found';
     return 'not_a_payment';
   }
 
@@ -187,12 +188,13 @@ class SmsParser {
     DateTime date,
     String id,
   ) async {
-    if (isNonTransaction(body) || !hasAmountIndicator(body)) return null;
+    final text = _completedText(body);
+    if (text == null || !hasAmountIndicator(text)) return null;
 
-    final amount = _extractAmount(body);
+    final amount = _extractAmount(text);
     if (amount == null || amount <= 0) return null;
 
-    final type = _detectType(body, sender);
+    final type = _detectType(text, sender);
     if (type == TransactionType.unknown) return null;
 
     // Use unified sender name for grouping
@@ -212,14 +214,14 @@ class SmsParser {
       id: id,
       amount: amount,
       type: type,
-      source: _detectSource(body, sender),
+      source: _detectSource(text, sender),
       sender: unifiedSender, // Use unified name instead of raw sender
-      merchant: _extractMerchant(body, type),
-      accountLast4: _extractAccountLast4(body),
+      merchant: _extractMerchant(text, type),
+      accountLast4: _extractAccountLast4(text),
       date: date,
       rawMessage: body,
-      referenceId: _extractRefId(body),
-      balance: _extractBalance(body),
+      referenceId: _extractRefId(text),
+      balance: _extractBalance(text),
       accountId: accountId, // Assign to account if mapping exists
     );
   }
@@ -231,12 +233,13 @@ class SmsParser {
     DateTime date,
     String id,
   ) {
-    if (isNonTransaction(body) || !hasAmountIndicator(body)) return null;
+    final text = _completedText(body);
+    if (text == null || !hasAmountIndicator(text)) return null;
 
-    final amount = _extractAmount(body);
+    final amount = _extractAmount(text);
     if (amount == null || amount <= 0) return null;
 
-    final type = _detectType(body, sender);
+    final type = _detectType(text, sender);
     if (type == TransactionType.unknown) return null;
 
     // Use sync unified sender name for grouping
@@ -246,14 +249,14 @@ class SmsParser {
       id: id,
       amount: amount,
       type: type,
-      source: _detectSource(body, sender),
+      source: _detectSource(text, sender),
       sender: unifiedSender, // Use unified name instead of raw sender
-      merchant: _extractMerchant(body, type),
-      accountLast4: _extractAccountLast4(body),
+      merchant: _extractMerchant(text, type),
+      accountLast4: _extractAccountLast4(text),
       date: date,
       rawMessage: body,
-      referenceId: _extractRefId(body),
-      balance: _extractBalance(body),
+      referenceId: _extractRefId(text),
+      balance: _extractBalance(text),
     );
   }
 
@@ -265,26 +268,27 @@ class SmsParser {
     DateTime date,
     String id,
   ) {
-    if (isNonTransaction(body) || !hasAmountIndicator(body)) return null;
+    final text = _completedText(body);
+    if (text == null || !hasAmountIndicator(text)) return null;
 
-    final amount = _extractAmount(body);
+    final amount = _extractAmount(text);
     if (amount == null || amount <= 0) return null;
 
-    if (_detectType(body, sender) != TransactionType.unknown) return null;
+    if (_detectType(text, sender) != TransactionType.unknown) return null;
 
     return TransactionReview(
       id: id,
       amount: amount,
-      source: _detectSource(body, sender),
+      source: _detectSource(text, sender),
       sender: sender,
       merchant:
-          _extractMerchant(body, TransactionType.debit) ??
-          _extractMerchant(body, TransactionType.credit),
-      accountLast4: _extractAccountLast4(body),
+          _extractMerchant(text, TransactionType.debit) ??
+          _extractMerchant(text, TransactionType.credit),
+      accountLast4: _extractAccountLast4(text),
       date: date,
       rawMessage: body,
-      referenceId: _extractRefId(body),
-      balance: _extractBalance(body),
+      referenceId: _extractRefId(text),
+      balance: _extractBalance(text),
       createdAt: DateTime.now(),
     );
   }
@@ -336,11 +340,79 @@ class SmsParser {
         RegExp(r'\b(?:rs\.?|inr)\s*\d|\b(?:amount|amt)\b').hasMatch(lower);
   }
 
-  /// Failed, pending and requested payments are not completed movements.
-  static bool isNonTransaction(String body) => RegExp(
-    r'\b(failed|declined|unsuccessful|pending|scheduled|due|requested|request to pay|will be|not debited|not credited)\b',
+  /// Words that always mean the message is not a completed payment.
+  static final _neverCompleted = RegExp(
+    r'\b(failed|declined|unsuccessful|scheduled|requested|request to pay|not debited|not credited)\b',
     caseSensitive: false,
-  ).hasMatch(body);
+  );
+
+  /// Words that describe a later event. They can also appear in a side note
+  /// after a completed payment, such as "Next payment due on 05-Jan-27".
+  static final _laterEvent = RegExp(
+    r'\b(due|pending|will be)\b',
+    caseSensitive: false,
+  );
+
+  /// A later event that is about this payment itself, so it is not completed.
+  static final _affectsThisPayment = RegExp(
+    r'\b(?:revers\w*|refund\w*|could not|unable|error|technical)\b'
+    r'|^\W*(?:(?:it|this|which)\s+)?(?:is\s+|still\s+)*pending\b'
+    r'|\b(?:status|transaction|txn|payment|transfer|amount|credit|debit|request)\b.*\bpending\b'
+    r'|\bpending\b.*\b(?:transaction|txn|payment|transfer|amount|credit|debit|request)\b',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  static final _moneyMoved = RegExp(
+    r'\b(debited|credited|spent|withdrawn|paid|received|deposited|transferred|sent|refunded|charged)\b',
+    caseSensitive: false,
+  );
+
+  /// Wording that makes a sentence a condition, offer, summary or old payment.
+  static final _notThisPayment = RegExp(
+    r'\b(?:to be|can be|may be|should be|must be|if|unless|until|before|avoid|please|get|earn|win|up\s?to|statement|last|previous|earlier)\b'
+    r'|\bnot\b(?!\s+(?:you|u|done)\b)'
+    r'|\breceived\b.*\b(?:bill|invoice|request)\b'
+    r'|\b(?:bill|invoice|request)\b.*\breceived\b',
+    caseSensitive: false,
+    dotAll: true,
+  );
+
+  static final _sentenceBreak = RegExp(
+    r'\n+|(?<=[!?])\s+|(?<!\b(?:rs|no|num|a/c|ac|acct|avl|avail|bal|ref|txn|amt|min|mr|mrs|ms|dr)\.)(?<=\.)\s+',
+    caseSensitive: false,
+  );
+
+  /// The part of a message that describes a completed payment, or null when
+  /// the message does not confirm one.
+  ///
+  /// A message that mentions a later event is accepted only when a separate
+  /// sentence has both an amount and wording that the money moved. Sentences
+  /// about the later event are left out, so their amounts, directions and
+  /// merchants are never read as part of this payment.
+  static String? _completedText(String body) {
+    if (_neverCompleted.hasMatch(body)) return null;
+    if (!_laterEvent.hasMatch(body)) return body;
+
+    final settled = <String>[];
+    for (final sentence in body.split(_sentenceBreak)) {
+      if (!_laterEvent.hasMatch(sentence)) {
+        settled.add(sentence);
+      } else if (_affectsThisPayment.hasMatch(sentence)) {
+        return null;
+      }
+    }
+    final confirmed = settled.any(
+      (sentence) =>
+          _moneyMoved.hasMatch(sentence) &&
+          _extractAmount(sentence) != null &&
+          !_notThisPayment.hasMatch(sentence),
+    );
+    return confirmed ? settled.join('\n') : null;
+  }
+
+  /// Failed, pending and requested payments are not completed movements.
+  static bool isNonTransaction(String body) => _completedText(body) == null;
 
   static double? _extractAmount(String body) {
     final pattern = RegExp(
@@ -364,7 +436,6 @@ class SmsParser {
   }
 
   static TransactionType _detectType(String body, String sender) {
-    if (isNonTransaction(body)) return TransactionType.unknown;
     final lower = body.toLowerCase().replaceAll(
       RegExp(r'\b(?:credit|debit)\s+card\b'),
       'card',

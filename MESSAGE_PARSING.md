@@ -68,7 +68,9 @@ At the persistence boundary, rupees become integer paise. Transactions, balances
 
 ## Direction and completion
 
-Messages containing failed, declined, unsuccessful, pending, scheduled, due, requested, request-to-pay, will-be, not-debited, or not-credited wording are not automatically recorded as completed payments. This check is intentionally conservative and can also exclude a completed alert that mentions a separate pending payment or due date; inspect it through skipped messages.
+Messages containing failed, declined, unsuccessful, scheduled, requested, request-to-pay, not-debited, or not-credited wording are never recorded automatically as completed payments.
+
+"Due", "pending" and "will be" describe a later event. They block the payment unless a separate sentence or line has one amount and says the money moved, such as debited, credited, or spent. The later-event sentences are then left out of extraction, so `Rs.500 debited. Rs.700 will be debited on 05-Jan-27.` is one debit of 500. The message is still skipped when the later event is about the same payment (`Your transaction is pending`, `It will be reversed`) or the wording looks like a bill, statement, offer, condition, or earlier payment. Skipped messages can be inspected in the app.
 
 For remaining messages:
 

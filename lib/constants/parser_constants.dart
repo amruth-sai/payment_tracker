@@ -5,4 +5,6 @@
 /// a different outcome for a message that was already scanned.
 ///
 /// 2: amounts after "Avl limit" / "Avl Lmt" are no longer read as payments.
-const int kSmsParserVersion = 2;
+/// 3: a completed payment is kept when a separate sentence says "due",
+/// "pending" or "will be".
+const int kSmsParserVersion = 3;
